@@ -12,18 +12,19 @@
   - 啟動開發伺服器：`npm run dev`
   - 執行單元測試：`npm test`（`vitest run`）
   - 正式編譯檢查：`npm run build`（`tsc -b && vite build`）
+  - 抽取 `doc/` PDF 純文字：`npm run doc:extract`
 
 ---
 
-## 2. NotebookLM 唯一授權資料來源
+## 2. 唯一授權資料來源（對應 `doc/` 與 `src/data/sources.ts`）
 
-本專案**嚴格排除上課教科書（CH01–CH64、出血版教科書、勘誤表）**，僅從 NotebookLM 筆記本 `aee4924b-039d-4958-b4ed-25f472ece24b`（《救護技術員教科書及流程》）中的以下 **3 份核心文件**萃取規則：
+本專案**嚴格排除上課教科書（CH01–CH64、出血版教科書、勘誤表）**，僅從以下 **3 份核心文件**萃取規則：
 
-1. **第一順位（最高臨床準則）**：`cf6c1a68-966d-4f3e-bdc4-53837c205c47`
-   - 《2024.3.15 臺北市政府緊急救護技術員到院前緊急救護作業程序手冊》（第五版）
-2. **第二順位（技術執行標準）**：`9f63c9f9-e8f9-4d5e-bc52-7d6f4958da73`
-   - 《臺北市政府消防局緊急醫療救護單項技術操作規範》（112.3.25 修訂版）
-3. **第三順位（行政與勤務補充）**：`241290c9-818e-4ecb-97dc-8b36e5c582eb`
+1. **第一順位（最高臨床準則）**：`doc/臺北市政府緊急救護技術員到院前緊急救護作業程序手冊(1150409).pdf`
+   - 《臺北市政府緊急救護技術員到院前緊急救護作業程序手冊》（第六版／115 年 1 月修訂）
+2. **第二順位（技術執行標準）**：`doc/臺北市政府消防局緊急醫療救護單項技術操作規範(1150409).pdf`
+   - 《臺北市政府消防局緊急醫療救護單項技術操作規範》（115 年 1 月修訂版）
+3. **第三順位（行政與勤務補充）**：`doc/臺北市政府消防局緊急救護勤務執行程序彙編1070116.pdf`
    - 《臺北市政府消防局緊急救護勤務執行程序彙編》（1070116 版）
 
 ---
@@ -78,7 +79,38 @@
 
 ---
 
-## 6. 在新對話窗接續開發的建議提示詞
+## 6. 資料新增／修訂標準作業流程（Runbook）
+
+未來 `doc/` 放入新版 PDF 或修訂規則時，請依下列步驟同步更新整個系統，避免知識庫、規則引擎與題庫不同步：
+
+1. **抽取 PDF 實文與比對差異**：
+   - 執行 `npm run doc:extract`，將 `doc/*.pdf` 轉為純文字輸出至 `doc/extracted/`（已加入 `.gitignore`）。
+   - 使用 `node scripts/extract-pdf.mjs --file <pdfPath> --search <關鍵字>` 或 `--from <頁> --to <頁>` 逐條核對新版與現行程式的差異（切勿憑記憶推斷）。
+2. **更新版本清單與門檻常數（Single Source of Truth）**：
+   - 更新 `src/data/sources.ts` 的 `PROTOCOL_SOURCES`、`SOURCE_SUMMARY_TEXT` 與 `DEPRECATED_TERMS`（被廢止的舊規範關鍵字加入黑名單）。
+   - 若有數值門檻異動，統一修改 `src/data/thresholds.ts` 的 `CLINICAL_THRESHOLDS`。
+   - 若新增臨床判斷欄位或分類，先更新 `src/types/ems.ts`。
+3. **分層同步更新（Data → Engine → Drills → UI）**：
+   - `src/data/protocols.ts` / `skills.ts` / `adminProcedures.ts`：更新條文、序號、`emtLevel` 與 `sourceRef`。
+   - `src/engine/debriefEngine.ts`：引用 `CLINICAL_THRESHOLDS`、對齊章節代號與 `relatedSkillIds` / `relatedAdminIds`。
+   - `src/data/drills.ts` & `src/engine/textParser.ts`：同步題幹、選項、解析、關鍵字與 `WEAKNESS_LABELS`。
+   - `src/components/`：確認篩選器與版本顯示正確。
+4. **補齊測試與驗證**：
+   - 在 `src/engine/__tests__/debriefEngine.test.ts` 新增新規則測試，確認跨檔案參照完整性測試與 `DEPRECATED_TERMS` 黑名單測試通過。
+   - 執行 `npm test && npm run build`，確認測試全過且無 TypeScript／打包錯誤。
+
+---
+
+## 7. 本次 115.04.09 版升級核心異動摘要
+
+- `G8` 線上醫療指導申請獨立為 `O1`。
+- 新增 `A4 復甦後照護`：ROSC SpO2 目標調整為 `90%–98%`，新增 `MAP > 65 mmHg` 與 `ETCO2 35–40 mmHg`。
+- 外傷 `T` 系列重排：`T1` 成人外傷無脈搏、`T2` 外傷性腦傷、`T3` 胸部外傷、`T4` 腹部外傷（骨盆帶）、`T5` 肢體外傷（止痛）、`T6` 外傷性休克（TXA，HR ≥ 110）、`T7` 壓砸傷（`*NaHCO3` 仍為 `O/*`）。
+- 單項技術序號更新：`NTG (#37)`、`IO (#43)`、`止血帶 (#60)`、`骨盆帶 (#61)`、`GCS (#69)`、`成人外傷止痛 (#71)`、`MCPR (#72)`，並新增 `#78 針刺減壓` 與 `#80 約束`。
+
+---
+
+## 8. 在新對話窗接續開發的建議提示詞
 
 若之後另開新對話窗，請先開啟此專案資料夾，並直接貼上這句話：
 > 「請先閱讀專案根目錄的 `PROJECT_GUIDE.md`，依照裡面規範的資料來源與架構，幫我接續進行【第 2 批臨床章節擴充 / 介面調整 / App 打包】。」

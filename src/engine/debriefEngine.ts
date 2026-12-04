@@ -1,3 +1,4 @@
+import { CLINICAL_THRESHOLDS } from '../data/thresholds';
 import type { CaseInput, DebriefItem, DebriefResult, TimelineStage } from '../types/ems';
 
 export interface ActionOption {
@@ -40,7 +41,8 @@ export const ACTION_CATALOG: ActionOption[] = [
 export function evaluateCrownScale(input: CaseInput): boolean {
   const ageOk =
     input.age !== null &&
-    ((input.sex === 'M' && input.age >= 20) || (input.sex === 'F' && input.age >= 50));
+    ((input.sex === 'M' && input.age >= CLINICAL_THRESHOLDS.ami.crownMaleMinAge) ||
+      (input.sex === 'F' && input.age >= CLINICAL_THRESHOLDS.ami.crownFemaleMinAge));
   if (!ageOk) return false;
   if (input.hasChestPainOrTightness) return true;
   const minorCount = [
@@ -49,7 +51,7 @@ export function evaluateCrownScale(input: CaseInput): boolean {
     input.hasNauseaOrVomiting,
     input.hasCardiacHistory,
   ].filter(Boolean).length;
-  return minorCount >= 2;
+  return minorCount >= CLINICAL_THRESHOLDS.ami.crownMinorCriteriaMin;
 }
 
 export function runDebrief(input: CaseInput): DebriefResult {
@@ -59,22 +61,36 @@ export function runDebrief(input: CaseInput): DebriefResult {
 
   // 危急個案認定 (G5-1 / G5-2)
   const criticalReasons: string[] = [];
-  const isChild = input.age !== null && input.age < 15;
-  if (input.gcs !== null && input.gcs < 13) criticalReasons.push('GCS < 13');
-  if (input.sbp !== null && !isChild && input.sbp < 90) criticalReasons.push('SBP < 90 mmHg');
-  if (input.sbp !== null && isChild && input.age !== null && input.sbp < 70 + 2 * input.age) {
-    criticalReasons.push(`小兒低血壓 (SBP < ${70 + 2 * input.age})`);
+  const c = CLINICAL_THRESHOLDS.critical;
+  const isChild = input.age !== null && input.age < c.childAgeMaxExclusive;
+  if (input.gcs !== null && input.gcs < c.gcsMinNormal) criticalReasons.push(`GCS < ${c.gcsMinNormal}`);
+  if (input.sbp !== null && !isChild && input.sbp < c.adultSbpMin) {
+    criticalReasons.push(`SBP < ${c.adultSbpMin} mmHg`);
   }
-  if (input.rr !== null && (input.rr < 10 || input.rr >= 30)) {
-    criticalReasons.push('呼吸次數異常 (<10 或 ≥30/分)');
+  if (input.sbp !== null && isChild && input.age !== null) {
+    const childMinSbp = c.childSbpBase + c.childSbpAgeFactor * input.age;
+    if (input.sbp < childMinSbp) {
+      criticalReasons.push(`小兒低血壓 (SBP < ${childMinSbp})`);
+    }
   }
-  if (input.spo2 !== null && !isChild && input.spo2 < 90) criticalReasons.push('SpO2 < 90%');
-  if (input.spo2 !== null && isChild && input.spo2 < 94) criticalReasons.push('小兒 SpO2 < 94%');
+  if (input.rr !== null && (input.rr < c.rrMin || input.rr >= c.rrMaxExclusive)) {
+    criticalReasons.push(`呼吸次數異常 (<${c.rrMin} 或 ≥${c.rrMaxExclusive}/分)`);
+  }
+  if (input.spo2 !== null && !isChild && input.spo2 < c.adultSpo2Min) {
+    criticalReasons.push(`SpO2 < ${c.adultSpo2Min}%`);
+  }
+  if (input.spo2 !== null && isChild && input.spo2 < c.childSpo2Min) {
+    criticalReasons.push(`小兒 SpO2 < ${c.childSpo2Min}%`);
+  }
   if (input.hasPenetratingOrCrushTorsoHeadNeck) criticalReasons.push('頭/頸/軀幹穿刺或輾壓傷');
   if (input.hasSevereFracture || input.hasPelvicRingFractureSuspect) criticalReasons.push('嚴重骨折 / 骨盆骨折');
-  if (input.fallHeightMeters !== null && input.fallHeightMeters >= 6) criticalReasons.push('高處墜落 ≥ 6 公尺');
+  if (input.fallHeightMeters !== null && input.fallHeightMeters >= c.fallHeightMetersMin) {
+    criticalReasons.push(`高處墜落 ≥ ${c.fallHeightMetersMin} 公尺`);
+  }
   if (input.highEnergyImpact) criticalReasons.push('高能量撞擊機轉');
-  if (input.pregnantWeeks !== null && input.pregnantWeeks > 20) criticalReasons.push('懷孕 > 20 週');
+  if (input.pregnantWeeks !== null && input.pregnantWeeks > c.pregnantWeeksCriticalExclusive) {
+    criticalReasons.push(`懷孕 > ${c.pregnantWeeksCriticalExclusive} 週`);
+  }
   if (input.isOhca) criticalReasons.push('OHCA 心跳停止');
   if (input.suspectedStemi) criticalReasons.push('疑似 STEMI');
 
@@ -82,21 +98,24 @@ export function runDebrief(input: CaseInput): DebriefResult {
   const crownScalePositive = evaluateCrownScale(input);
 
   // ================= 階段 1：出勤與現場安全 =================
-  if (input.totalMassCasualtyCount >= 15 || input.severeTraumaCount >= 3) {
+  if (
+    input.totalMassCasualtyCount >= CLINICAL_THRESHOLDS.mci.activateTotalPatients ||
+    input.severeTraumaCount >= CLINICAL_THRESHOLDS.mci.activateSeverePatients
+  ) {
     addItem({
       id: 's1-mci',
       stage: 1,
       title: '啟動大量傷病患應變機制與雙軌檢傷',
-      description: '符合 2024 G2 門檻（≥15 名傷患或 ≥3 名重大傷患），應回報救指中心啟動應變、第1車資深人員任初期救護官不後送，並依年齡使用 START / JumpSTART(<8歲)。',
+      description: `符合 115 G2 門檻（≥${CLINICAL_THRESHOLDS.mci.activateTotalPatients} 名傷患或 ≥${CLINICAL_THRESHOLDS.mci.activateSeverePatients} 名重大傷患），應回報救指中心啟動應變、第1車資深人員任初期救護官不後送，並依年齡使用 START / JumpSTART(<${CLINICAL_THRESHOLDS.mci.jumpStartMaxAge}歲)。`,
       severity: 'red_flag',
       emtLevel: 'ALL',
-      sourceRef: '2024 手冊 G2 & 附錄 IV & 107 彙編 4-05',
+      sourceRef: '115.4.9 手冊 G2 & 附錄 IV & 107 彙編 4-05',
       weaknessTag: 'G2-現場安全與大傷',
       isMissing: false,
       relatedSkillIds: [],
       relatedAdminIds: ['admin-4-05'],
     });
-  } else if (input.patientsNeedingCare > 2) {
+  } else if (input.patientsNeedingCare > CLINICAL_THRESHOLDS.mci.requestSupportCareCount) {
     addItem({
       id: 's1-support',
       stage: 1,
@@ -104,7 +123,7 @@ export function runDebrief(input: CaseInput): DebriefResult {
       description: '依 G2 現場評估規定，待急救超過 2 人應即刻請求支援車組。',
       severity: 'warning',
       emtLevel: 'ALL',
-      sourceRef: '2024 手冊 G2',
+      sourceRef: '115.4.9 手冊 G2',
       weaknessTag: 'G2-現場安全與大傷',
       isMissing: false,
       relatedSkillIds: [],
@@ -112,12 +131,12 @@ export function runDebrief(input: CaseInput): DebriefResult {
     });
   }
 
-  if (input.coPpm !== null && input.coPpm >= 500) {
+  if (input.coPpm !== null && input.coPpm >= CLINICAL_THRESHOLDS.co.evacuatePpm) {
     addItem({
       id: 's1-co-500',
       stage: 1,
       title: '紅旗警示：CO 濃度 ≥ 500 ppm 應撤離至安全區',
-      description: `現場偵測 CO 達 ${input.coPpm} ppm，已達危險限值（≥500 ppm），救護人員應撤出至安全區域並加派消防車。`,
+      description: `現場偵測 CO 達 ${input.coPpm} ppm，已達危險限值（≥${CLINICAL_THRESHOLDS.co.evacuatePpm} ppm），救護人員應撤出至安全區域並加派消防車。`,
       severity: 'red_flag',
       emtLevel: 'ALL',
       sourceRef: '107 彙編 4-04',
@@ -126,7 +145,7 @@ export function runDebrief(input: CaseInput): DebriefResult {
       relatedSkillIds: [],
       relatedAdminIds: ['admin-4-04'],
     });
-  } else if (input.coPpm !== null && input.coPpm >= 200) {
+  } else if (input.coPpm !== null && input.coPpm >= CLINICAL_THRESHOLDS.co.supportPpm) {
     addItem({
       id: 's1-co-200',
       stage: 1,
@@ -134,7 +153,7 @@ export function runDebrief(input: CaseInput): DebriefResult {
       description: `入口偵測 CO ${input.coPpm} ppm，應回報救指中心加派消防車、開窗通風並清查同住者。`,
       severity: 'warning',
       emtLevel: 'ALL',
-      sourceRef: '107 彙編 4-04 & 2024 S4',
+      sourceRef: '107 彙編 4-04 & 115 手冊 S4',
       weaknessTag: 'S4-CO中毒給氧',
       isMissing: false,
       relatedSkillIds: [],
@@ -166,7 +185,7 @@ export function runDebrief(input: CaseInput): DebriefResult {
       description: '移開尖銳物/打火機/毒藥物、勿讓病患獨處、切勿言語責備或激怒，並可請救指中心向衛生局查詢是否為列管個案。',
       severity: 'info',
       emtLevel: 'ALL',
-      sourceRef: '2024 手冊 S9',
+      sourceRef: '115.4.9 手冊 S9',
       weaknessTag: 'S9-精神約束與6-02通報',
       isMissing: false,
       relatedSkillIds: [],
@@ -183,10 +202,10 @@ export function runDebrief(input: CaseInput): DebriefResult {
       description: '符合 G5 危急個案標準，應加速現場關鍵處置、於救護車行駛中完成二度評估，並後送適當之合作醫院（創傷中心/PCI/中風中心）。',
       severity: 'warning',
       emtLevel: 'ALL',
-      sourceRef: '2024 手冊 G5-1 / G5-2 & 107 彙編 1-01',
+      sourceRef: '115.4.9 手冊 G5-1 / G5-2 & 107 彙編 1-01',
       weaknessTag: 'G5-危急個案認定',
       isMissing: false,
-      relatedSkillIds: ['skill-68'],
+      relatedSkillIds: ['skill-69'],
       relatedAdminIds: ['admin-1-01'],
     });
   }
@@ -197,13 +216,13 @@ export function runDebrief(input: CaseInput): DebriefResult {
         id: 's2-x-missing',
         stage: 2,
         title: '紅旗警示：嚴重外出血未於 X 步驟優先使用止血帶',
-        description: '2024 手冊已將創傷評估改為 XABCDE，遇危及生命之肢體大出血應於第一時間使用創傷用止血帶控制出血。',
+        description: '115 手冊創傷評估採 XABCDE，遇危及生命之肢體大出血應於第一時間使用創傷用止血帶控制出血。',
         severity: 'red_flag',
         emtLevel: 'ALL',
-        sourceRef: '2024 手冊 G4 & 單項技術 55',
+        sourceRef: '115.4.9 手冊 G4 & 單項技術 60',
         weaknessTag: 'G4-XABCDE與頸椎',
         isMissing: true,
-        relatedSkillIds: ['skill-55'],
+        relatedSkillIds: ['skill-60'],
         relatedAdminIds: [],
       });
     } else {
@@ -214,10 +233,10 @@ export function runDebrief(input: CaseInput): DebriefResult {
         description: '確認 SMR 不阻礙呼吸道與呼吸動力；意識不清者 (GCS<15) 檢查瞳孔與四肢感覺運動。',
         severity: 'info',
         emtLevel: 'ALL',
-        sourceRef: '2024 手冊 G4',
+        sourceRef: '115.4.9 手冊 G4',
         weaknessTag: 'G4-XABCDE與頸椎',
         isMissing: false,
-        relatedSkillIds: ['skill-68'],
+        relatedSkillIds: ['skill-69'],
         relatedAdminIds: [],
       });
     }
@@ -232,7 +251,7 @@ export function runDebrief(input: CaseInput): DebriefResult {
         description: '依附錄 II 規定，6 大明顯死亡狀態僅限「常溫下」判定；低體溫 OHCA 必須立即依 M1 急救並積極回溫。',
         severity: 'red_flag',
         emtLevel: 'ALL',
-        sourceRef: '2024 手冊 附錄 II',
+        sourceRef: '115.4.9 手冊 附錄 II',
         weaknessTag: 'APP2-現場死亡與低體溫',
         isMissing: false,
         relatedSkillIds: ['skill-31'],
@@ -246,7 +265,7 @@ export function runDebrief(input: CaseInput): DebriefResult {
         description: '低體溫狀態下不得判現場死亡，應持續 CPR 並給予回溫處置。',
         severity: 'info',
         emtLevel: 'ALL',
-        sourceRef: '2024 手冊 附錄 II',
+        sourceRef: '115.4.9 手冊 附錄 II',
         weaknessTag: 'APP2-現場死亡與低體溫',
         isMissing: false,
         relatedSkillIds: ['skill-31'],
@@ -260,10 +279,10 @@ export function runDebrief(input: CaseInput): DebriefResult {
       id: 's2-co-o2',
       stage: 2,
       title: '紅旗警示：懷疑 CO 中毒漏給純氧面罩 15 L/min',
-      description: '2024 手冊 S4/S1 明訂「絕不可」依現場 SpO2 判斷給氧（血氧機無法分辨 COHb），懷疑中毒一律直接給予純氧面罩 15 L/min。',
+      description: `115 手冊 S4/S1 明訂「絕不可」依現場 SpO2 判斷給氧（血氧機無法分辨 COHb），懷疑中毒一律直接給予純氧面罩 ${CLINICAL_THRESHOLDS.co.oxygenFlowLpm} L/min。`,
       severity: 'red_flag',
       emtLevel: 'ALL',
-      sourceRef: '2024 手冊 S4 & S1',
+      sourceRef: '115.4.9 手冊 S4 & S1',
       weaknessTag: 'S4-CO中毒給氧',
       isMissing: true,
       relatedSkillIds: [],
@@ -281,10 +300,10 @@ export function runDebrief(input: CaseInput): DebriefResult {
       description: '壓胸 ≥ 5 cm、100–120/分；進階氣道後每分鐘 10 次通氣；AED 第2次分析後搬運/架設 MCPR。EMTP 預立醫囑 [P]：手動去顫、ETI/IO、Epinephrine 1 mg（每3–5分）、難治型 VF/pVT 給 Amiodarone 300/150 mg。（ZIP 計畫已到期廢止）',
       severity: 'info',
       emtLevel: 'EMTP_P',
-      sourceRef: '2024 手冊 M1 & 附錄 VII',
+      sourceRef: '115.4.9 手冊 M1 & 附錄 VII',
       weaknessTag: 'M1-OHCA品質與藥物',
       isMissing: false,
-      relatedSkillIds: ['skill-31', 'skill-71', 'skill-72', 'skill-75'],
+      relatedSkillIds: ['skill-31', 'skill-72', 'skill-43', 'skill-75'],
       relatedAdminIds: [],
     });
 
@@ -296,10 +315,10 @@ export function runDebrief(input: CaseInput): DebriefResult {
         description: '人力許可時立即將子宮推向病患左側，解除下腔靜脈壓迫以提升回心血量。',
         severity: 'warning',
         emtLevel: 'ALL',
-        sourceRef: '2024 手冊 M1 & S6 & 單項技術 71',
+        sourceRef: '115.4.9 手冊 M1 & S6 & 單項技術 72',
         weaknessTag: 'M1-OHCA品質與藥物',
         isMissing: false,
-        relatedSkillIds: ['skill-71'],
+        relatedSkillIds: ['skill-72'],
         relatedAdminIds: [],
       });
     }
@@ -312,7 +331,7 @@ export function runDebrief(input: CaseInput): DebriefResult {
         description: '依 M1 規定，CPR 期間 EtCO2 < 10 mmHg 必須立即檢視並改善壓胸品質（深度、回彈、速率），並確認氣管內管位置。',
         severity: 'red_flag',
         emtLevel: 'EMTP_P',
-        sourceRef: '2024 手冊 M1 & 單項技術 73',
+        sourceRef: '115.4.9 手冊 M1 & 單項技術 73',
         weaknessTag: 'M1-OHCA品質與藥物',
         isMissing: false,
         relatedSkillIds: ['skill-73'],
@@ -321,15 +340,16 @@ export function runDebrief(input: CaseInput): DebriefResult {
     }
 
     if (input.achievedRosc) {
-      if (input.spo2 !== null && (input.spo2 > 98 || input.spo2 < 92)) {
+      const { spo2Min, spo2Max, sbpTargetMin, mapTargetMin } = CLINICAL_THRESHOLDS.rosc;
+      if (input.spo2 !== null && (input.spo2 > spo2Max || input.spo2 < spo2Min)) {
         addItem({
           id: 's3-rosc-spo2',
           stage: 3,
-          title: `紅旗警示：ROSC 後 SpO2 (${input.spo2}%) 偏離 92%–98% 目標`,
-          description: '2024 M1 嚴格建議 ROSC 後 SpO2 維持 92%–98%；高血氧（如 100%）會加重腦部再灌流損傷，應適度調降氧氣流量。',
+          title: `紅旗警示：ROSC 後 SpO2 (${input.spo2}%) 偏離 ${spo2Min}%–${spo2Max}% 目標`,
+          description: `115 A4 復甦後照護建議 ROSC 後 SpO2 維持 ${spo2Min}%–${spo2Max}%；高血氧（如 100%）會加重腦部再灌流損傷，應適度調降氧氣流量。`,
           severity: 'red_flag',
           emtLevel: 'ALL',
-          sourceRef: '2024 手冊 M1 ROSC',
+          sourceRef: '115.4.9 手冊 A4',
           weaknessTag: 'M1-ROSC目標管理',
           isMissing: false,
           relatedSkillIds: [],
@@ -342,10 +362,10 @@ export function runDebrief(input: CaseInput): DebriefResult {
           id: 's3-rosc-12lead',
           stage: 3,
           title: '紅旗警示：ROSC 後漏做 12 導程心電圖 [P]',
-          description: 'ROSC 病患應常規施作 12 導程 EKG 並傳輸，若為 STEMI 立即通報並送往 PCI 醫院。',
+          description: 'A4 復甦後照護規範 ROSC 病患應常規施作 12 導程 EKG 並傳輸，若為 STEMI 立即通報並送往區域合作心血管中心。',
           severity: 'red_flag',
           emtLevel: 'EMTP_P',
-          sourceRef: '2024 手冊 M1 ROSC & 附錄 VII',
+          sourceRef: '115.4.9 手冊 A4 & 附錄 VII',
           weaknessTag: 'M1-ROSC目標管理',
           isMissing: true,
           relatedSkillIds: [],
@@ -353,15 +373,27 @@ export function runDebrief(input: CaseInput): DebriefResult {
         });
       }
 
-      if (input.sbp !== null && input.sbp <= 90) {
+      const estimatedMap =
+        input.sbp !== null && input.dbp !== null
+          ? Math.round(input.sbp / 3 + (2 * input.dbp) / 3)
+          : null;
+      const roscHypotension =
+        (input.sbp !== null && input.sbp <= sbpTargetMin) ||
+        (estimatedMap !== null && estimatedMap < mapTargetMin);
+
+      if (roscHypotension) {
+        const bpText =
+          estimatedMap !== null
+            ? `SBP ${input.sbp} / DBP ${input.dbp}（推估 MAP ${estimatedMap} mmHg，目標 SBP > ${sbpTargetMin} 且 MAP > ${mapTargetMin}）`
+            : `SBP ${input.sbp} mmHg（目標 > ${sbpTargetMin}）`;
         addItem({
           id: 's3-rosc-dirty-epi',
           stage: 3,
           title: 'ROSC 低血壓：Dirty Epinephrine Drip 須線上醫療指導 [O/*]',
-          description: `目前 SBP ${input.sbp} mmHg（目標 > 90）。若適當輸液後仍無法維持 > 90 mmHg，須先經【線上醫療指導醫師同意】後方可將 Epinephrine 1 mg 加入 N/S 500 mL，每秒 1 滴起 (6 mcg/min) 滴注。`,
+          description: `目前 ${bpText}。若適當輸液後仍無法維持目標血壓，須先經【線上醫療指導醫師同意】後方可將 Epinephrine 1 mg 加入 N/S 500 mL，每秒 1 滴起 (6 mcg/min) 滴注。`,
           severity: hasDone('did_dirty_epi') && !hasDone('did_online_md') ? 'red_flag' : 'warning',
           emtLevel: 'EMTP_O',
-          sourceRef: '2024 手冊 M1 ROSC & G8 & 附錄 VII',
+          sourceRef: '115.4.9 手冊 A4 & O1 & 附錄 VII',
           weaknessTag: 'M1-ROSC目標管理',
           isMissing: hasDone('did_dirty_epi') && !hasDone('did_online_md'),
           relatedSkillIds: ['skill-42'],
@@ -382,10 +414,10 @@ export function runDebrief(input: CaseInput): DebriefResult {
         id: 's3-ami-12lead',
         stage: 3,
         title: '紅旗警示：臺北市冠心量表陽性，漏做 12 導程 EKG [P]',
-        description: '符合年齡（男≥20 / 女≥50）與症狀條件，應依預立醫囑 [P] 於送醫前完成 12 導程並以「救護案號」即時傳輸。',
+        description: `符合年齡（男≥${CLINICAL_THRESHOLDS.ami.crownMaleMinAge} / 女≥${CLINICAL_THRESHOLDS.ami.crownFemaleMinAge}）與症狀條件，應依預立醫囑 [P] 於送醫前完成 12 導程並以「救護案號」即時傳輸。`,
         severity: 'red_flag',
         emtLevel: 'EMTP_P',
-        sourceRef: '2024 手冊 M7 & 附錄 VII',
+        sourceRef: '115.4.9 手冊 M7 & 附錄 VII',
         weaknessTag: 'M7-冠心量表與12導程',
         isMissing: true,
         relatedSkillIds: [],
@@ -404,7 +436,7 @@ export function runDebrief(input: CaseInput): DebriefResult {
         description: '此族群常無典型胸痛，可能以呼吸喘、上腹痛、心悸、冒冷汗或昏厥表現，須提高警覺評估冠心量表。',
         severity: 'info',
         emtLevel: 'ALL',
-        sourceRef: '2024 手冊 M7',
+        sourceRef: '115.4.9 手冊 M7',
         weaknessTag: 'M7-冠心量表與12導程',
         isMissing: false,
         relatedSkillIds: [],
@@ -420,7 +452,7 @@ export function runDebrief(input: CaseInput): DebriefResult {
         description: '機器判讀疑似 STEMI 時，必須請救指中心預先通知接收醫院查看 PHEKG 並送往合作 PCI 心導管醫院。',
         severity: 'red_flag',
         emtLevel: 'EMTP_P',
-        sourceRef: '2024 手冊 M7 & 107 彙編 1-04',
+        sourceRef: '115.4.9 手冊 M7 & 107 彙編 1-04',
         weaknessTag: 'M7-冠心量表與12導程',
         isMissing: true,
         relatedSkillIds: [],
@@ -430,8 +462,10 @@ export function runDebrief(input: CaseInput): DebriefResult {
 
     if (hasDone('did_ntg')) {
       const ntgContra: string[] = [];
-      if (input.sbp !== null && input.sbp < 90) ntgContra.push(`SBP ${input.sbp} < 90 mmHg`);
-      if (input.usedPde5In48h) ntgContra.push('48 小時內服用壯陽藥 (PDE-5 抑制劑)');
+      if (input.sbp !== null && input.sbp < CLINICAL_THRESHOLDS.ami.ntgMinSbp) {
+        ntgContra.push(`SBP ${input.sbp} < ${CLINICAL_THRESHOLDS.ami.ntgMinSbp} mmHg`);
+      }
+      if (input.usedPde5In48h) ntgContra.push(`${CLINICAL_THRESHOLDS.ami.pde5WindowHours} 小時內服用壯陽藥 (PDE-5 抑制劑)`);
       if (input.ekgRightVentricleStemi) ntgContra.push('右心室梗塞 (V4R 上升)');
 
       if (ntgContra.length > 0) {
@@ -442,10 +476,10 @@ export function runDebrief(input: CaseInput): DebriefResult {
           description: '此情況給予 NTG 可能導致致命性頑固低血壓休克！請立即檢討給藥前禁忌評估。',
           severity: 'red_flag',
           emtLevel: 'EMTP_P',
-          sourceRef: '2024 手冊 M7 & 附錄 V & 單項技術 51',
+          sourceRef: '115.4.9 手冊 M7 & 附錄 V & 單項技術 37',
           weaknessTag: 'M7-NTG與Aspirin禁忌',
           isMissing: false,
-          relatedSkillIds: ['skill-51'],
+          relatedSkillIds: ['skill-37'],
           relatedAdminIds: [],
         });
       } else if (input.hr !== null && (input.hr < 50 || input.hr >= 100)) {
@@ -456,10 +490,10 @@ export function runDebrief(input: CaseInput): DebriefResult {
           description: 'HR < 50 或 ≥ 100 次/分時使用 NTG 應密切監測血壓變化。',
           severity: 'warning',
           emtLevel: 'EMTP_P',
-          sourceRef: '2024 手冊 M7',
+          sourceRef: '115.4.9 手冊 M7 & 單項技術 37',
           weaknessTag: 'M7-NTG與Aspirin禁忌',
           isMissing: false,
-          relatedSkillIds: ['skill-51'],
+          relatedSkillIds: ['skill-37'],
           relatedAdminIds: [],
         });
       }
@@ -470,10 +504,10 @@ export function runDebrief(input: CaseInput): DebriefResult {
         id: 's3-ami-asa-contra',
         stage: 3,
         title: '紅旗警示：存在 Aspirin 禁忌症卻給予 Aspirin',
-        description: '確定過敏、活動性潰瘍出血或吞嚥困難者禁用 Aspirin。',
+        description: '確定過敏、活動性潰瘍出血、吞嚥困難或高度疑主動脈剝離者禁用 Aspirin。',
         severity: 'red_flag',
         emtLevel: 'EMTP_P',
-        sourceRef: '2024 手冊 M7',
+        sourceRef: '115.4.9 手冊 M7',
         weaknessTag: 'M7-NTG與Aspirin禁忌',
         isMissing: false,
         relatedSkillIds: [],
@@ -485,20 +519,20 @@ export function runDebrief(input: CaseInput): DebriefResult {
   // --- 3C. Major Trauma ---
   if (input.category === 'trauma') {
     if (input.hasTensionPneumoSigns) {
-      const canDecompress = input.sbp !== null && input.sbp < 90;
+      const canDecompress = input.sbp !== null && input.sbp < CLINICAL_THRESHOLDS.critical.adultSbpMin;
       addItem({
         id: 's3-t2-needle',
         stage: 3,
         title: canDecompress
-          ? '符合 T2 針刺減壓術 3 條件 [P]'
+          ? '符合 T3 針刺減壓術 3 條件 [P]'
           : '張力性氣胸警覺：確認是否三條件皆符合才針刺減壓 [P]',
         description: '針刺減壓【P】須同時符合「呼吸窘迫 + 患側呼吸音消失 + SBP < 90 mmHg」；優先腋前線第5肋間、次選鎖骨中線第2肋間，沿下位肋骨上緣進針。',
         severity: canDecompress && !hasDone('did_needle_decompression') ? 'red_flag' : 'warning',
         emtLevel: 'EMTP_P',
-        sourceRef: '2024 手冊 T2 & 附錄 VII',
+        sourceRef: '115.4.9 手冊 T3 & 單項技術 78 & 附錄 VII',
         weaknessTag: 'T2-胸部創傷與針刺減壓',
         isMissing: canDecompress && !hasDone('did_needle_decompression'),
-        relatedSkillIds: [],
+        relatedSkillIds: ['skill-78'],
         relatedAdminIds: [],
       });
     }
@@ -508,28 +542,29 @@ export function runDebrief(input: CaseInput): DebriefResult {
         id: 's3-t3-hip-contra',
         stage: 3,
         title: '紅旗警示：疑似髖部／股骨頸骨折誤用骨盆固定帶',
-        description: 'T3 與單項技術 56 明訂：骨盆固定帶【P】僅可用於「骨盆環骨折」；懷疑髖部或股骨頭/頸骨折禁用，應改用長背板或 KED。',
+        description: 'T4 與單項技術 61 明訂：骨盆固定帶【P】僅可用於「骨盆環骨折」；懷疑髖部或股骨頭/頸骨折禁用，應改用長背板或 KED。',
         severity: 'red_flag',
         emtLevel: 'EMTP_P',
-        sourceRef: '2024 手冊 T3 & 單項技術 56',
+        sourceRef: '115.4.9 手冊 T4 & 單項技術 61',
         weaknessTag: 'T3-骨盆帶適應症',
         isMissing: false,
-        relatedSkillIds: ['skill-56'],
+        relatedSkillIds: ['skill-61'],
         relatedAdminIds: [],
       });
     }
 
     const txaShockOk =
-      (input.sbp !== null && input.sbp < 90) || (input.hr !== null && input.hr >= 120);
+      (input.sbp !== null && input.sbp < CLINICAL_THRESHOLDS.trauma.txaMaxSbpExclusive) ||
+      (input.hr !== null && input.hr >= CLINICAL_THRESHOLDS.trauma.txaMinHr);
     if (input.nonCompressibleShockSuspect && txaShockOk && input.injuryWithin3Hours && !hasDone('did_txa')) {
       addItem({
         id: 's3-t5-txa-missing',
         stage: 3,
         title: '紅旗警示：符合 Transamine (TXA) 三條件卻漏給 [P]',
-        description: '同時符合「無法壓迫止血之休克 + (SBP<90 或 HR≥120) + 受傷 ≤3 小時」，應依預立醫囑 [P] 給予 TXA 1,000 mg + N/S 100 mL 滴注 10 分鐘，並注意 39℃ 保溫與輸液。',
+        description: `同時符合「無法壓迫止血之休克 + (SBP<${CLINICAL_THRESHOLDS.trauma.txaMaxSbpExclusive} 或 HR≥${CLINICAL_THRESHOLDS.trauma.txaMinHr}) + 受傷 ≤${CLINICAL_THRESHOLDS.trauma.txaWindowHours} 小時」，應依 T6 預立醫囑 [P] 給予 TXA 1,000 mg + N/S 100 mL 滴注 10 分鐘，並注意保溫與輸液。`,
         severity: 'red_flag',
         emtLevel: 'EMTP_P',
-        sourceRef: '2024 手冊 T5 & 附錄 VII',
+        sourceRef: '115.4.9 手冊 T6 & 附錄 VII',
         weaknessTag: 'T5-TXA傳明酸三條件',
         isMissing: true,
         relatedSkillIds: ['skill-42'],
@@ -538,9 +573,9 @@ export function runDebrief(input: CaseInput): DebriefResult {
     }
 
     const unstableForPain =
-      (input.gcs !== null && input.gcs < 13) ||
-      (input.sbp !== null && input.sbp < 90) ||
-      (input.rr !== null && (input.rr < 10 || input.rr >= 30)) ||
+      (input.gcs !== null && input.gcs < CLINICAL_THRESHOLDS.critical.gcsMinNormal) ||
+      (input.sbp !== null && input.sbp < CLINICAL_THRESHOLDS.trauma.painMinSbp) ||
+      (input.rr !== null && (input.rr < CLINICAL_THRESHOLDS.critical.rrMin || input.rr >= CLINICAL_THRESHOLDS.critical.rrMaxExclusive)) ||
       (input.hr !== null && (input.hr < 50 || input.hr >= 150));
 
     if (hasDone('did_pain_med') && unstableForPain) {
@@ -548,13 +583,13 @@ export function runDebrief(input: CaseInput): DebriefResult {
         id: 's3-t4-pain-contra',
         stage: 3,
         title: '紅旗警示：生命徵象不穩定卻給予到院前止痛',
-        description: 'T4 與單項技術 70 規範：止痛（Penthrox / Tramadol [P]）僅限生命徵象穩定之成人；出現 GCS<13、SBP<90、RR<10/≥30 或 HR<50/≥150 時應優先處理休克！',
+        description: 'T5 與單項技術 71 規範：止痛（Penthrox / Tramadol [P]）僅限生命徵象穩定之成人；出現 GCS<13、SBP<90、RR<10/≥30 或 HR<50/≥150 時應優先依 T6 處理休克！',
         severity: 'red_flag',
         emtLevel: 'EMTP_P',
-        sourceRef: '2024 手冊 T4 & 單項技術 70',
+        sourceRef: '115.4.9 手冊 T5 & 單項技術 71',
         weaknessTag: 'T4-止痛與生命徵象',
         isMissing: false,
-        relatedSkillIds: ['skill-70'],
+        relatedSkillIds: ['skill-71'],
         relatedAdminIds: [],
       });
     }
@@ -563,14 +598,14 @@ export function runDebrief(input: CaseInput): DebriefResult {
       addItem({
         id: 's3-t6-crush',
         stage: 3,
-        title: 'T6 壓砸傷：大量 N/S 輸注、高血鉀監測與線上指導用藥 [O/*]',
-        description: '成人快速給 N/S 1,000 mL、ECG 監測高尖 T 波/寬 QRS；若需 IO 或給予 NaHCO3（4 支約 70 mEq + N/S 500 mL 全速滴注，限 1 次）均須【O/* 線上醫療指導同意】。',
+        title: 'T7 壓砸傷：大量 N/S 輸注、高血鉀監測與線上指導用藥 [O/*]',
+        description: '成人快速給 N/S 1,000 mL、ECG 監測高尖 T 波/寬 QRS；若周邊困難可依單項技術 43 施打 IO [P]；給予 *NaHCO3（4 支約 70 mEq + N/S 500 mL 全速滴注，限 1 次）須【O/* 線上醫療指導同意】。',
         severity: 'warning',
         emtLevel: 'EMTP_O',
-        sourceRef: '2024 手冊 T6',
+        sourceRef: '115.4.9 手冊 T7',
         weaknessTag: 'T6-壓砸傷與碳酸氫鈉',
         isMissing: false,
-        relatedSkillIds: ['skill-72'],
+        relatedSkillIds: ['skill-43'],
         relatedAdminIds: [],
       });
     }
@@ -582,13 +617,13 @@ export function runDebrief(input: CaseInput): DebriefResult {
       id: 's3-s9-restraint',
       stage: 3,
       title: '紅旗警示：未經警察依警職法發動管束即使用約束帶',
-      description: '依 S9 規範，必須由警察依《警察職權行使法》第 19 條發動管束，救護人員「始可協同」使用約束帶，且須向家屬說明。',
+      description: '依 S9 與單項技術 80 規範，必須由警察依《警察職權行使法》第 19 條發動管束（或依精神衛生法第 48 條第 5 項協同員警），救護人員始可使用約束帶，且須向家屬說明。',
       severity: 'red_flag',
       emtLevel: 'ALL',
-      sourceRef: '2024 手冊 S9',
+      sourceRef: '115.4.9 手冊 S9 & 單項技術 80',
       weaknessTag: 'S9-精神約束與6-02通報',
       isMissing: false,
-      relatedSkillIds: [],
+      relatedSkillIds: ['skill-80'],
       relatedAdminIds: ['admin-6-02'],
     });
   }
@@ -604,7 +639,7 @@ export function runDebrief(input: CaseInput): DebriefResult {
           : '未使用呼吸器以氧氣面罩 10 L/min 罩住氣切口；抽吸採無負壓深入、間歇負壓回抽 ≤10–15 秒。',
       severity: 'info',
       emtLevel: 'ALL',
-      sourceRef: '107 彙編 4-01 & 112 單項技術 76',
+      sourceRef: '107 彙編 4-01 & 115 單項技術 76',
       weaknessTag: 'G7-ISAR交接與再評',
       isMissing: false,
       relatedSkillIds: ['skill-76'],
@@ -621,10 +656,10 @@ export function runDebrief(input: CaseInput): DebriefResult {
       description: 'G4 與 G7 明確要求綁上止血帶必須註記時間與部位，於車內持續檢視出血控制並於到院時主動交班。',
       severity: 'red_flag',
       emtLevel: 'ALL',
-      sourceRef: '2024 手冊 G4 & G7 & 單項技術 55',
+      sourceRef: '115.4.9 手冊 G4 & G7 & 單項技術 60',
       weaknessTag: 'G7-ISAR交接與再評',
       isMissing: true,
-      relatedSkillIds: ['skill-55', 'skill-77'],
+      relatedSkillIds: ['skill-60', 'skill-77'],
       relatedAdminIds: [],
     });
   }
@@ -637,7 +672,7 @@ export function runDebrief(input: CaseInput): DebriefResult {
       description: 'G7 規定凡執行給藥、氣道、氧氣、12 導程、止血帶、骨盆帶等，均須再評估改善或惡化並交接。',
       severity: 'warning',
       emtLevel: 'ALL',
-      sourceRef: '2024 手冊 G7 & G6',
+      sourceRef: '115.4.9 手冊 G7 & G6',
       weaknessTag: 'G7-ISAR交接與再評',
       isMissing: true,
       relatedSkillIds: ['skill-77'],
@@ -656,7 +691,7 @@ export function runDebrief(input: CaseInput): DebriefResult {
       description: '依 G6 規定，IV 嘗試以 2 次（或 5 分鐘）為限；危急個案二度評估應於救護車行駛中完成。',
       severity: 'info',
       emtLevel: 'EMTP_P',
-      sourceRef: '2024 手冊 G6',
+      sourceRef: '115.4.9 手冊 G6',
       weaknessTag: 'G6-車內照護與IV',
       isMissing: false,
       relatedSkillIds: ['skill-42'],
@@ -670,10 +705,10 @@ export function runDebrief(input: CaseInput): DebriefResult {
       id: 's5-isar',
       stage: 5,
       title: '提醒：未使用 ISAR 系統性交班模式',
-      description: '請依 2024 G7 與單項技術 77 執行 ISAR（自我介紹→主訴病史→評估臆斷→處置與再評估），並將醫療廢棄物帶至醫院丟棄。',
+      description: '請依 115 G7 與單項技術 77 執行 ISAR（自我介紹→主訴病史→評估臆斷→處置與再評估），並將醫療廢棄物帶至醫院丟棄。',
       severity: 'warning',
       emtLevel: 'ALL',
-      sourceRef: '2024 手冊 G7 & 單項技術 77',
+      sourceRef: '115.4.9 手冊 G7 & 單項技術 77',
       weaknessTag: 'G7-ISAR交接與再評',
       isMissing: true,
       relatedSkillIds: ['skill-77'],
@@ -686,10 +721,10 @@ export function runDebrief(input: CaseInput): DebriefResult {
       id: 's5-refusal',
       stage: 5,
       title: '紅旗警示：拒絕送醫未完成「告知三要旨」與簽章',
-      description: '須向病患說明告知三要旨、請病患/家屬簽章並回報救指中心；若 EMT 認必送但家屬拒絕，得申請 G8 線上醫療指導協助。',
+      description: '須向病患說明告知三要旨、請病患/家屬簽章並回報救指中心；若 EMT 認必送但家屬拒絕，得申請 O1 線上醫療指導協助。',
       severity: 'red_flag',
       emtLevel: 'ALL',
-      sourceRef: '2024 手冊 附錄 III & G8',
+      sourceRef: '115.4.9 手冊 附錄 III & O1',
       weaknessTag: 'G8-線上醫療指導',
       isMissing: true,
       relatedSkillIds: [],
@@ -708,7 +743,7 @@ export function runDebrief(input: CaseInput): DebriefResult {
       description: '須填寫警衛消三方簽章與醫院端簽收，並於勤務結束「24 小時內」掃描 Email (linhw0629@health.gov.tw) 或傳真 (02) 3393-6588 至衛生局。護送不受病歷醫院限制。',
       severity: 'red_flag',
       emtLevel: 'ALL',
-      sourceRef: '107 彙編 6-02 & 2024 S9',
+      sourceRef: '107 彙編 6-02 & 115 S9',
       weaknessTag: 'S9-精神約束與6-02通報',
       isMissing: true,
       relatedSkillIds: [],

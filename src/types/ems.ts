@@ -122,7 +122,7 @@ export interface ProtocolDoc {
   id: string;
   code: string;
   title: string;
-  category: 'G' | 'A' | 'M' | 'T' | 'S' | 'Appendix';
+  category: 'G' | 'O' | 'A' | 'M' | 'T' | 'S' | 'Appendix';
   emtLevel: EmtLevel;
   summary: string;
   keyRules: string[];

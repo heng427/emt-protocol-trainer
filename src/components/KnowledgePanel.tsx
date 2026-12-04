@@ -3,6 +3,7 @@ import { BookOpen, FileText, HeartPulse, Search, ShieldAlert, Wrench } from 'luc
 import { ADMIN_PROCEDURES } from '../data/adminProcedures';
 import { EKG_LOCATION_TABLE, PROTOCOLS } from '../data/protocols';
 import { SKILLS } from '../data/skills';
+import { SOURCE_SUMMARY_TEXT } from '../data/sources';
 import type { TpViewMode } from '../types/ems';
 import { EmtLevelBadge } from './EmtBadges';
 
@@ -58,7 +59,7 @@ export const KnowledgePanel: React.FC<KnowledgePanelProps> = ({ tpMode }) => {
           <div>
             <h2 className="text-lg font-bold text-slate-100">三合一規範知識庫</h2>
             <p className="text-xs text-slate-400">
-              整合 2024.3.15 作業程序手冊、112.3.25 單項技術操作規範與 107.01.16 勤務執行程序彙編（已排除過期 ZIP 計畫）
+              {SOURCE_SUMMARY_TEXT}
             </p>
           </div>
           <div className="relative w-full md:w-80">
@@ -122,7 +123,7 @@ export const KnowledgePanel: React.FC<KnowledgePanelProps> = ({ tpMode }) => {
 
         {subTab === 'protocols' && (
           <div className="flex flex-wrap gap-1.5 pt-1">
-            {(['ALL', 'G', 'M', 'T', 'S', 'Appendix'] as const).map((cat) => (
+            {(['ALL', 'G', 'O', 'A', 'M', 'T', 'S', 'Appendix'] as const).map((cat) => (
               <button
                 key={cat}
                 onClick={() => setCatFilter(cat)}

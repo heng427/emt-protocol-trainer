@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Download, KeyRound, Trash2, Upload } from 'lucide-react';
+import { BookCheck, Download, KeyRound, Trash2, Upload } from 'lucide-react';
+import { PROTOCOL_SOURCES } from '../data/sources';
 import type { DebriefRecord, WeaknessStat } from '../types/ems';
 import {
   deleteDebriefRecord,
@@ -153,6 +154,32 @@ export const HistorySettingsPanel: React.FC<HistorySettingsPanelProps> = ({
             ))}
           </div>
         )}
+      </div>
+
+      {/* 目前採用的規範版本 */}
+      <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 space-y-3">
+        <div className="flex items-center gap-2">
+          <BookCheck className="h-5 w-5 text-emerald-400" />
+          <h2 className="text-base font-bold text-slate-100">目前採用的規範版本清單</h2>
+        </div>
+        <div className="space-y-2">
+          {PROTOCOL_SOURCES.map((src) => (
+            <div
+              key={src.id}
+              className="rounded-xl border border-slate-800 bg-slate-950/60 px-4 py-3 text-xs space-y-1"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold text-slate-100">
+                  [{src.priority}] {src.title}
+                </span>
+                <span className="rounded bg-emerald-500/15 px-2 py-0.5 font-medium text-emerald-300">
+                  {src.edition}（{src.effectiveDate}）
+                </span>
+              </div>
+              <p className="text-slate-400">{src.notes}</p>
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   );
